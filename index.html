@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XTEA Block Cipher Studio | Kriptografi</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231D4B8F'/%3E%3Crect x='5' y='7' width='8.5' height='18' rx='1.5' fill='none' stroke='%23FDFCFA' stroke-width='2'/%3E%3Crect x='18.5' y='7' width='8.5' height='18' rx='1.5' fill='none' stroke='%23FDFCFA' stroke-width='2'/%3E%3Cline x1='16' y1='5' x2='16' y2='27' stroke='%23FBB040' stroke-width='2'/%3E%3Cline x1='13.5' y1='13' x2='18.5' y2='13' stroke='%23FBB040' stroke-width='2'/%3E%3Cline x1='13.5' y1='19' x2='18.5' y2='19' stroke='%23FBB040' stroke-width='2'/%3E%3C/svg%3E"
+  />
+  <meta
+    name="description"
+    content="XTEA Block Cipher Studio: aplikasi web interaktif implementasi algoritma kriptografi XTEA-64/128 (ECB, CBC, PKCS#7, dan Block Inspector) dalam Vanilla JavaScript."
+  />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('xtea-theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (_err) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Langsung ke konten utama</a>
+
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+            <rect x="1" y="1" width="34" height="34" rx="5" fill="var(--brand-mark-bg)" stroke="var(--brand-mark-border)" stroke-width="1.5" />
+            <rect x="6.5" y="8.5" width="8.5" height="19" rx="1.5" stroke="var(--brand-mark-ink)" stroke-width="1.8" />
+            <rect x="21" y="8.5" width="8.5" height="19" rx="1.5" stroke="var(--brand-mark-ink)" stroke-width="1.8" />
+            <line x1="18" y1="6" x2="18" y2="30" stroke="var(--accent-mark)" stroke-width="1.8" />
+            <line x1="15" y1="14.5" x2="21" y2="14.5" stroke="var(--accent-mark)" stroke-width="1.8" />
+            <line x1="15" y1="21.5" x2="21" y2="21.5" stroke="var(--accent-mark)" stroke-width="1.8" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>XTEA Block Cipher Studio</h1>
+          <p class="brand-subtitle">XTEA-64/128, 32 siklus Feistel (64 putaran), Vanilla JS murni</p>
+        </div>
+      </div>
+
+      <nav class="header-nav" aria-label="Navigasi bagian">
+        <a href="#config-section" class="nav-link">Konfigurasi</a>
+        <a href="#workspace-section" class="nav-link">Workspace</a>
+        <a href="#block-inspector-section" class="nav-link">Inspector</a>
+      </nav>
+
+      <div class="header-utilities">
+        <div class="student-meta" aria-label="Identitas mahasiswa">
+          <span class="student-name">Muhammad Najib Finanda</span>
+          <span class="student-nim mono">A11.2024.15668</span>
+        </div>
+        <button
+          type="button"
+          id="btn-theme-toggle"
+          class="theme-toggle"
+          aria-pressed="false"
+          aria-label="Aktifkan mode gelap"
+        >
+          <span class="theme-icon" id="theme-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </span>
+          <span id="theme-label">Gelap</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-content" tabindex="-1">
+    <section class="telemetry-strip" aria-label="Ringkasan parameter kriptografi">
+      <div class="telemetry-cell">
+        <span class="telemetry-label">Algoritma</span>
+        <strong class="telemetry-value mono" id="metric-algorithm">XTEA-64/128</strong>
+        <span class="telemetry-sub">32 siklus, Delta 0x9E3779B9</span>
+      </div>
+
+      <div class="telemetry-cell">
+        <span class="telemetry-label">Mode aktif</span>
+        <div class="telemetry-value">
+          <span class="mode-tag" id="metric-mode">ECB</span>
+        </div>
+        <span class="telemetry-sub" id="metric-mode-desc">Electronic Codebook (Independen)</span>
+      </div>
+
+      <div class="telemetry-cell">
+        <span class="telemetry-label">Total blok</span>
+        <strong class="telemetry-value mono" id="metric-blocks">0 Blok</strong>
+        <span class="telemetry-sub" id="metric-bytes-sub">0 byte input ke 0 byte output</span>
+      </div>
+
+      <div class="telemetry-cell">
+        <span class="telemetry-label">Padding PKCS#7</span>
+        <strong class="telemetry-value mono" id="metric-padding">0 Byte</strong>
+        <span class="telemetry-sub" id="metric-padding-sub">Kelipatan 8 byte (64-bit)</span>
+      </div>
+    </section>
+
+    <div class="workbench-grid">
+      <section class="panel config-panel" id="config-section" aria-labelledby="config-heading">
+        <div class="panel-header">
+          <span class="section-index mono" aria-hidden="true">01</span>
+          <div class="panel-heading-group">
+            <h2 id="config-heading">Konfigurasi Kunci dan Mode</h2>
+            <p class="panel-desc">Kunci 128-bit dinormalisasi ke 16 byte (4 sub-kunci uint32 Big-Endian).</p>
+          </div>
+        </div>
+
+        <div class="config-body">
+          <div class="field-group key-column">
+            <div class="label-row">
+              <label for="key-input">Kunci Rahasia (128-bit / 16 Byte)</label>
+              <div class="segmented-control" role="group" aria-label="Format kunci">
+                <button type="button" class="seg-btn active" data-key-format="utf8" aria-pressed="true">UTF-8</button>
+                <button type="button" class="seg-btn" data-key-format="hex" aria-pressed="false">Hex</button>
+              </div>
+            </div>
+
+            <div class="input-action-row">
+              <div class="input-wrapper">
+                <input
+                  type="text"
+                  id="key-input"
+                  class="text-input mono"
+                  value="KriptoUDINUS2026"
+                  placeholder="Masukkan kunci UTF-8 atau Hex"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="key-status-chip key-hex-preview"
+                />
+                <button
+                  type="button"
+                  id="btn-toggle-key-vis"
+                  class="icon-btn"
+                  aria-pressed="false"
+                  aria-label="Sembunyikan kunci"
+                  title="Sembunyikan kunci"
+                >
+                  <svg id="key-vis-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+              <button type="button" id="btn-gen-key" class="btn btn-outline">Acak Kunci</button>
+            </div>
+
+            <div class="key-meter-box">
+              <div class="key-meter-top">
+                <span class="mono key-byte-count" id="key-byte-count">16 / 16 byte (128-bit)</span>
+                <span class="status-tag tag-ok" id="key-status-chip">Tepat 16 byte (128-bit)</span>
+              </div>
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-fill" id="key-progress-fill" style="width: 100%;"></div>
+              </div>
+              <div class="key-normalized-preview">
+                <span class="preview-label">Normalisasi 16 Byte dan Sub-kunci:</span>
+                <code class="mono" id="key-hex-preview"></code>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-group mode-column">
+            <div class="label-row">
+              <span class="field-label" id="mode-group-label">Mode Operasi Blok</span>
+              <span class="inline-note" id="mode-security-hint">Tanpa IV, blok independen</span>
+            </div>
+
+            <div class="mode-selector" role="radiogroup" aria-labelledby="mode-group-label">
+              <button type="button" class="mode-option active" data-mode="ECB" aria-checked="true" role="radio" tabindex="0">
+                <span class="mode-option-title">ECB</span>
+                <span class="mode-option-sub">Electronic Codebook</span>
+              </button>
+              <button type="button" class="mode-option" data-mode="CBC" aria-checked="false" role="radio" tabindex="-1">
+                <span class="mode-option-title">CBC</span>
+                <span class="mode-option-sub">Cipher Block Chaining</span>
+              </button>
+            </div>
+
+            <div class="iv-panel" id="iv-panel">
+              <div class="label-row">
+                <label for="iv-input">Initialization Vector / IV (64-bit, 16 Hex)</label>
+                <span class="mono iv-counter" id="iv-byte-count">16 / 16 hex (8 byte)</span>
+              </div>
+              <div class="input-action-row">
+                <input
+                  type="text"
+                  id="iv-input"
+                  class="text-input mono"
+                  value="0123456789ABCDEF"
+                  maxlength="23"
+                  placeholder="16 karakter Hex (contoh: 0123456789ABCDEF)"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="iv-hint iv-byte-count"
+                />
+                <button type="button" id="btn-gen-iv" class="btn btn-outline">Acak IV</button>
+              </div>
+              <p class="field-hint" id="iv-hint">
+                Aktif pada mode CBC: blok plaintext pertama di-XOR dengan IV, lalu blok berikutnya dengan ciphertext sebelumnya.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel workspace-panel" id="workspace-section" aria-labelledby="workspace-heading">
+        <div class="workspace-top">
+          <div class="panel-header">
+            <span class="section-index mono" aria-hidden="true">02</span>
+            <div class="panel-heading-group">
+              <h2 id="workspace-heading">Workspace Enkripsi dan Dekripsi</h2>
+              <p class="panel-desc">Uji plaintext UTF-8, ciphertext Hex/Base64, atau file biner secara lokal.</p>
+            </div>
+          </div>
+
+          <div class="tabs-bar" role="tablist" aria-label="Jenis input kriptografi">
+            <button
+              type="button"
+              class="tab-btn active"
+              id="tab-btn-text"
+              role="tab"
+              aria-selected="true"
+              aria-controls="tab-panel-text"
+              tabindex="0"
+              data-tab="text"
+            >
+              Teks (UTF-8)
+            </button>
+
+            <button
+              type="button"
+              class="tab-btn"
+              id="tab-btn-file"
+              role="tab"
+              aria-selected="false"
+              aria-controls="tab-panel-file"
+              tabindex="-1"
+              data-tab="file"
+            >
+              File Biner
+            </button>
+          </div>
+        </div>
+
+        <div class="tab-panel active" id="tab-panel-text" role="tabpanel" aria-labelledby="tab-btn-text">
+          <div class="toolbar-row">
+            <div class="format-selector-group">
+              <span class="toolbar-label" id="cipher-format-label">Format Ciphertext</span>
+              <div class="segmented-control" role="group" aria-labelledby="cipher-format-label">
+                <button type="button" class="seg-btn active" data-cipher-format="hex" aria-pressed="true">Hex</button>
+                <button type="button" class="seg-btn" data-cipher-format="base64" aria-pressed="false">Base64</button>
+              </div>
+            </div>
+
+            <button type="button" id="btn-demo-ecb" class="btn btn-accent">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <rect x="3" y="4" width="7" height="7"></rect>
+                <rect x="14" y="4" width="7" height="7"></rect>
+                <rect x="3" y="13" width="7" height="7"></rect>
+                <path d="M14 16.5h7"></path>
+                <path d="M17.5 13v7"></path>
+              </svg>
+              <span>Muat Contoh Pola ECB</span>
+            </button>
+          </div>
+
+          <div class="io-grid">
+            <div class="io-box">
+              <div class="label-row">
+                <label for="text-input">Input (Plaintext / Ciphertext)</label>
+                <span class="mono meta-counter" id="text-input-meta">0 karakter, 0 byte</span>
+              </div>
+              <textarea
+                id="text-input"
+                class="code-textarea"
+                rows="6"
+                placeholder="Ketik teks UTF-8 untuk dienkripsi, atau tempel ciphertext Hex/Base64 untuk didekripsi."
+                spellcheck="false"
+              ></textarea>
+            </div>
+
+            <div class="io-box">
+              <div class="label-row">
+                <label for="text-output">Hasil Proses</label>
+                <span class="mono meta-counter" id="text-output-meta">Belum ada hasil</span>
+              </div>
+              <textarea
+                id="text-output"
+                class="code-textarea mono output-textarea"
+                rows="6"
+                readonly
+                placeholder="Hasil enkripsi atau dekripsi tampil di sini."
+                spellcheck="false"
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="action-bar">
+            <div class="action-group-main">
+              <button type="button" id="btn-encrypt-text" class="btn btn-primary">Enkripsi Teks</button>
+              <button type="button" id="btn-decrypt-text" class="btn btn-secondary">Dekripsi Teks</button>
+            </div>
+
+            <div class="action-group-util">
+              <button type="button" id="btn-swap-text" class="btn btn-outline" title="Pindahkan hasil output ke kotak input untuk uji round-trip">Pindahkan ke Input</button>
+              <button type="button" id="btn-copy-output" class="btn btn-outline" title="Salin hasil output ke clipboard">Salin Hasil</button>
+              <button type="button" id="btn-clear-text" class="btn btn-ghost">Kosongkan</button>
+            </div>
+          </div>
+
+          <div id="text-alert" class="alert-box hidden" role="alert" aria-live="assertive"></div>
+        </div>
+
+        <div class="tab-panel" id="tab-panel-file" role="tabpanel" aria-labelledby="tab-btn-file" hidden>
+          <input type="file" id="file-input" class="sr-only" tabindex="-1" aria-label="Pilih file untuk enkripsi atau dekripsi" />
+          <button type="button" class="dropzone" id="file-dropzone">
+            <span class="dropzone-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+                <path d="M21 15v4H3v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </span>
+            <span class="dropzone-title">Seret file ke area ini, atau klik untuk memilih dari perangkat</span>
+            <span class="dropzone-sub">Mendukung file biner dan teks (.txt, .png, .jpg, .pdf, .enc). Seluruh proses berjalan lokal di browser.</span>
+          </button>
+
+          <div id="selected-file-card" class="file-info-card hidden">
+            <div class="file-info-main">
+              <div class="file-meta">
+                <div class="file-name mono" id="selected-file-name"></div>
+                <div class="file-details mono" id="selected-file-details"></div>
+              </div>
+            </div>
+            <button type="button" id="btn-remove-file" class="btn btn-outline btn-sm">Ganti File</button>
+          </div>
+
+          <div class="action-bar">
+            <div class="action-group-main">
+              <button type="button" id="btn-encrypt-file" class="btn btn-primary" disabled>Enkripsi File (.enc)</button>
+              <button type="button" id="btn-decrypt-file" class="btn btn-secondary" disabled>Dekripsi File</button>
+            </div>
+          </div>
+
+          <div id="file-loading" class="loading-bar hidden" role="status" aria-live="polite">
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <span id="file-loading-text">Memproses blok XTEA untuk file...</span>
+          </div>
+
+          <div id="file-result-card" class="file-result-card hidden">
+            <div class="file-result-header">
+              <div>
+                <span class="status-tag tag-ok" id="file-result-badge">Selesai</span>
+                <h3 class="file-result-title mono" id="file-result-name"></h3>
+                <p class="file-result-meta mono" id="file-result-meta"></p>
+              </div>
+              <div class="file-result-actions">
+                <button type="button" id="btn-download-file" class="btn btn-primary">Unduh File</button>
+                <button type="button" id="btn-roundtrip-file" class="btn btn-outline">Muat ke Input (Round-Trip)</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="file-alert" class="alert-box hidden" role="alert" aria-live="assertive"></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel inspector-panel" id="block-inspector-section" aria-labelledby="inspector-heading">
+      <div class="inspector-top">
+        <div class="panel-header">
+          <span class="section-index mono" aria-hidden="true">03</span>
+          <div class="panel-heading-group">
+            <h2 id="inspector-heading">Block Inspector (Blok 64-bit / 8 Byte)</h2>
+            <p class="panel-desc">Pemecahan blok plaintext dalam dua bagian 32-bit (v0 dan v1), byte padding PKCS#7, dan hasil ciphertext.</p>
+          </div>
+        </div>
+
+        <div class="inspector-legend" aria-label="Legenda warna dan pola Block Inspector">
+          <span class="legend-item">
+            <span class="legend-swatch swatch-data" aria-hidden="true"></span>
+            <span>Data asli</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-swatch swatch-padding" aria-hidden="true"></span>
+            <span>PKCS#7 padding</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-swatch swatch-duplicate" aria-hidden="true"></span>
+            <span>Pola blok identik (ECB)</span>
+          </span>
+        </div>
+      </div>
+
+      <div id="pattern-banner" class="pattern-banner hidden" role="status" aria-live="polite"></div>
+
+      <div id="inspector-loading" class="inspector-state hidden" role="status" aria-live="polite">
+        <span class="loading-spinner" aria-hidden="true"></span>
+        <p class="state-title">Menyusun tabel inspeksi blok 64-bit...</p>
+      </div>
+
+      <div id="inspector-error" class="inspector-state is-error hidden" role="alert">
+        <p class="state-title" id="inspector-error-title">Inspeksi blok tidak tersedia karena proses gagal</p>
+        <p class="state-sub" id="inspector-error-detail">Periksa kembali kunci 128-bit, mode operasi, IV (untuk CBC), dan format ciphertext lalu ulangi proses.</p>
+      </div>
+
+      <div id="inspector-empty" class="inspector-state">
+        <div class="empty-diagram" aria-hidden="true">
+          <svg width="64" height="28" viewBox="0 0 64 28" fill="none">
+            <rect x="1" y="3" width="26" height="22" rx="2" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2" />
+            <line x1="32" y1="1" x2="32" y2="27" stroke="var(--accent)" stroke-width="1.5" />
+            <rect x="37" y="3" width="26" height="22" rx="2" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2" />
+            <text x="14" y="17" text-anchor="middle" fill="currentColor" font-family="IBM Plex Mono, monospace" font-size="9">v0</text>
+            <text x="50" y="17" text-anchor="middle" fill="currentColor" font-family="IBM Plex Mono, monospace" font-size="9">v1</text>
+          </svg>
+        </div>
+        <p class="state-title">Belum ada blok data untuk diinspeksi</p>
+        <p class="state-sub">Jalankan Enkripsi atau Dekripsi pada panel Workspace di atas, atau muat contoh 3 blok berulang untuk melihat perbedaan pola ECB dan CBC.</p>
+        <div class="state-actions">
+          <button type="button" id="btn-empty-demo" class="btn btn-accent">Muat Contoh Pola ECB</button>
+          <button type="button" id="btn-focus-input" class="btn btn-outline">Ketik Plaintext Sendiri</button>
+        </div>
+      </div>
+
+      <div id="inspector-table-wrap" class="table-wrap hidden">
+        <table class="inspector-table">
+          <caption class="sr-only">Daftar blok 64-bit hasil enkripsi dan dekripsi XTEA</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="col-block">Blok</th>
+              <th scope="col" class="col-plain-hex">Plaintext Hex (v0 | v1)</th>
+              <th scope="col" class="col-plain-ascii">ASCII</th>
+              <th scope="col" class="col-cipher-hex">Ciphertext Hex (v0 | v1)</th>
+              <th scope="col" class="col-status">Status Blok</th>
+            </tr>
+          </thead>
+          <tbody id="inspector-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="inspector-pagination" class="pagination-bar hidden">
+        <span class="mono pagination-info" id="pagination-info"></span>
+        <div class="pagination-controls">
+          <button type="button" id="btn-page-prev" class="btn btn-outline btn-sm">Sebelumnya</button>
+          <button type="button" id="btn-page-next" class="btn btn-outline btn-sm">Berikutnya</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container footer-inner">
+      <div class="footer-identity">
+        <strong>Muhammad Najib Finanda (A11.2024.15668)</strong>
+        <span class="footer-sep" aria-hidden="true">|</span>
+        <span>Mata Kuliah Kriptografi</span>
+      </div>
+      <div class="footer-tech mono">
+        XTEA-64/128 | ECB &amp; CBC | PKCS#7 | Pure Vanilla JS
+      </div>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="xtea.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
