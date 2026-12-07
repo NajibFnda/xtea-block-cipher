@@ -8,10 +8,46 @@
     throw new Error('XTEAEngine tidak ditemukan. Pastikan xtea.js dimuat sebelum app.js.');
   }
 
+  const MODE_META = {
+    ECB: {
+      name: 'Electronic Codebook',
+      shortDesc: 'Electronic Codebook (Independen)',
+      securityHint: 'Tanpa IV, blok independen (rentan pola berulang)',
+      ivHint: 'Tidak digunakan pada mode ECB. Setiap blok 64-bit dienkripsi independen tanpa chaining.',
+      usesIV: false,
+      isStream: false,
+    },
+    CBC: {
+      name: 'Cipher Block Chaining',
+      shortDesc: 'Cipher Block Chaining (IV 64-bit)',
+      securityHint: 'IV 64-bit, blok dirantai (PKCS#7)',
+      ivHint: 'Aktif pada mode CBC: blok plaintext pertama di-XOR dengan IV, lalu blok berikutnya dengan ciphertext sebelumnya.',
+      usesIV: true,
+      isStream: false,
+    },
+    CFB: {
+      name: 'Cipher Feedback',
+      shortDesc: 'Cipher Feedback (Stream, tanpa padding)',
+      securityHint: 'IV 64-bit, ciphertext diumpan balik (tanpa padding)',
+      ivHint: 'Aktif pada mode CFB: antrian 64-bit diisi IV lalu dienkripsi menjadi keystream, kemudian ciphertext dimasukkan kembali ke antrian.',
+      usesIV: true,
+      isStream: true,
+    },
+    OFB: {
+      name: 'Output Feedback',
+      shortDesc: 'Output Feedback (Stream, tanpa padding)',
+      securityHint: 'IV 64-bit, keystream independen (error tidak menjalar)',
+      ivHint: 'Aktif pada mode OFB: antrian 64-bit diisi IV lalu dienkripsi menjadi keystream, kemudian output enkripsi diumpan balik ke antrian.',
+      usesIV: true,
+      isStream: true,
+    },
+  };
+
   const state = {
     theme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
     keyFormat: 'utf8',
     mode: 'ECB',
+    feedbackBits: 8,
     cipherFormat: 'hex',
     activeTab: 'text',
     keyVisible: true,
@@ -38,6 +74,7 @@
     metricModeDesc: document.getElementById('metric-mode-desc'),
     metricBlocks: document.getElementById('metric-blocks'),
     metricBytesSub: document.getElementById('metric-bytes-sub'),
+    metricPaddingLabel: document.getElementById('metric-padding-label'),
     metricPadding: document.getElementById('metric-padding'),
     metricPaddingSub: document.getElementById('metric-padding-sub'),
 
@@ -53,9 +90,13 @@
 
     modeBtns: Array.from(document.querySelectorAll('[data-mode]')),
     modeSecurityHint: document.getElementById('mode-security-hint'),
+    feedbackPanel: document.getElementById('feedback-panel'),
+    feedbackBitBtns: Array.from(document.querySelectorAll('[data-feedback-bits]')),
+    feedbackHint: document.getElementById('feedback-hint'),
     ivPanel: document.getElementById('iv-panel'),
     ivInput: document.getElementById('iv-input'),
     ivByteCount: document.getElementById('iv-byte-count'),
+    ivHint: document.getElementById('iv-hint'),
     btnGenIV: document.getElementById('btn-gen-iv'),
 
     tabBtns: Array.from(document.querySelectorAll('[data-tab]')),
@@ -293,6 +334,10 @@
     }
   }
 
+  function getActiveModeLabel(mode = state.mode, feedbackBits = state.feedbackBits) {
+    return MODE_META[mode].isStream ? `${mode}-${feedbackBits}` : mode;
+  }
+
   function updateIVIndicator() {
     const cleaned = dom.ivInput.value.replace(/\s+/g, '');
     const isHex = cleaned.length === 0 || /^[0-9a-fA-F]+$/.test(cleaned);
@@ -300,7 +345,8 @@
 
     dom.ivByteCount.textContent = `${cleaned.length} / 16 hex (${bytes} byte)`;
 
-    const isInvalid = state.mode === 'CBC' && !(isHex && cleaned.length === 16);
+    const usesIV = MODE_META[state.mode].usesIV;
+    const isInvalid = usesIV && !(isHex && cleaned.length === 16);
     dom.ivByteCount.classList.toggle('is-invalid', isInvalid);
     dom.ivInput.classList.toggle('input-invalid', isInvalid);
     if (isInvalid) {
@@ -310,7 +356,24 @@
     }
   }
 
+  function updateFeedbackBitsUI() {
+    dom.feedbackBitBtns.forEach((btn) => {
+      const active = Number(btn.dataset.feedbackBits) === state.feedbackBits;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    if (state.feedbackBits === 8) {
+      dom.feedbackHint.textContent =
+        'Segmen 8-bit memproses 1 byte per geseran antrian 64-bit tanpa padding (sesuai contoh CFB/OFB 8-bit).';
+    } else {
+      dom.feedbackHint.textContent =
+        'Segmen 64-bit (m = n) memakai seluruh 8 byte keystream per blok, blok akhir dipotong sesuai sisa byte tanpa padding.';
+    }
+  }
+
   function updateModeUI() {
+    const meta = MODE_META[state.mode];
+
     dom.modeBtns.forEach((btn) => {
       const isSelected = btn.dataset.mode === state.mode;
       btn.classList.toggle('active', isSelected);
@@ -318,45 +381,66 @@
       btn.setAttribute('tabindex', isSelected ? '0' : '-1');
     });
 
-    const isCBC = state.mode === 'CBC';
-    dom.ivPanel.classList.toggle('is-disabled', !isCBC);
-    dom.ivInput.disabled = !isCBC;
-    dom.btnGenIV.disabled = !isCBC;
-    dom.modeSecurityHint.textContent = isCBC
-      ? 'Menggunakan IV 64-bit, blok dirantai'
-      : 'Tanpa IV, blok independen (rentan pola berulang)';
+    dom.feedbackPanel.classList.toggle('hidden', !meta.isStream);
+    updateFeedbackBitsUI();
 
-    dom.metricMode.textContent = state.mode;
-    dom.metricMode.classList.toggle('is-cbc', isCBC);
-    dom.metricModeDesc.textContent = isCBC
-      ? 'Cipher Block Chaining (IV 64-bit)'
-      : 'Electronic Codebook (Independen)';
+    dom.ivPanel.classList.toggle('is-disabled', !meta.usesIV);
+    dom.ivInput.disabled = !meta.usesIV;
+    dom.btnGenIV.disabled = !meta.usesIV;
+    dom.ivHint.textContent = meta.ivHint;
+    dom.modeSecurityHint.textContent = meta.securityHint;
+
+    dom.metricMode.textContent = getActiveModeLabel();
+    dom.metricMode.classList.toggle('is-chained', meta.usesIV);
+    dom.metricModeDesc.textContent = meta.shortDesc;
+
+    if (!state.inspector.result) {
+      dom.metricPaddingLabel.textContent = meta.isStream ? 'Padding (Stream)' : 'Padding PKCS#7';
+      dom.metricPaddingSub.textContent = meta.isStream
+        ? 'Mode stream tidak memerlukan padding'
+        : 'PKCS#7, kelipatan 8 byte (64-bit)';
+    }
 
     updateIVIndicator();
   }
 
   function updateMetricsFromResult(result) {
     if (!result) {
+      const meta = MODE_META[state.mode];
       dom.metricBlocks.textContent = '0 Blok';
       dom.metricBytesSub.textContent = '0 byte input ke 0 byte output';
+      dom.metricPaddingLabel.textContent = meta.isStream ? 'Padding (Stream)' : 'Padding PKCS#7';
       dom.metricPadding.textContent = '0 Byte';
-      dom.metricPaddingSub.textContent = 'Kelipatan 8 byte (64-bit)';
+      dom.metricPaddingSub.textContent = meta.isStream
+        ? 'Mode stream tidak memerlukan padding'
+        : 'PKCS#7, kelipatan 8 byte (64-bit)';
       return;
     }
 
     const m = result.metrics;
+    const meta = MODE_META[m.mode];
     dom.metricAlgorithm.textContent = m.algorithm;
-    dom.metricMode.textContent = m.mode;
-    dom.metricMode.classList.toggle('is-cbc', m.mode === 'CBC');
-    dom.metricModeDesc.textContent =
-      m.mode === 'CBC' ? 'Cipher Block Chaining (IV 64-bit)' : 'Electronic Codebook (Independen)';
+    dom.metricMode.textContent = m.modeLabel;
+    dom.metricMode.classList.toggle('is-chained', meta.usesIV);
+    dom.metricModeDesc.textContent = meta.shortDesc;
 
+    const partialSuffix =
+      !m.usesPadding && m.lastBlockBytes > 0 && m.lastBlockBytes < XTEA.BLOCK_SIZE
+        ? ` (blok akhir ${m.lastBlockBytes}B)`
+        : '';
     dom.metricBlocks.textContent = `${m.totalBlocks.toLocaleString('id-ID')} Blok`;
-    dom.metricBytesSub.textContent = `${m.inputBytes.toLocaleString('id-ID')} byte input ke ${m.outputBytes.toLocaleString('id-ID')} byte output`;
+    dom.metricBytesSub.textContent = `${m.inputBytes.toLocaleString('id-ID')} byte input ke ${m.outputBytes.toLocaleString('id-ID')} byte output${partialSuffix}`;
 
-    const padHex = '0x' + m.paddingBytes.toString(16).padStart(2, '0').toUpperCase();
-    dom.metricPadding.textContent = `${m.paddingBytes} Byte`;
-    dom.metricPaddingSub.textContent = `Nilai byte ${padHex}${m.paddingBytes === 8 ? ' (1 blok penuh)' : ''}`;
+    if (m.usesPadding) {
+      const padHex = '0x' + m.paddingBytes.toString(16).padStart(2, '0').toUpperCase();
+      dom.metricPaddingLabel.textContent = 'Padding PKCS#7';
+      dom.metricPadding.textContent = `${m.paddingBytes} Byte`;
+      dom.metricPaddingSub.textContent = `Nilai byte ${padHex}${m.paddingBytes === 8 ? ' (1 blok penuh)' : ''}`;
+    } else {
+      dom.metricPaddingLabel.textContent = 'Padding (Stream)';
+      dom.metricPadding.textContent = '0 Byte';
+      dom.metricPaddingSub.textContent = `${m.modeLabel} tanpa padding (output = input)`;
+    }
   }
 
   function updateTextInputCounter() {
@@ -366,11 +450,13 @@
   }
 
   function getCryptoOptions() {
+    const meta = MODE_META[state.mode];
     return {
       key: dom.keyInput.value,
       keyFormat: state.keyFormat,
       mode: state.mode,
-      iv: state.mode === 'CBC' ? dom.ivInput.value : null,
+      iv: meta.usesIV ? dom.ivInput.value : null,
+      feedbackBits: meta.isStream ? state.feedbackBits : null,
       rounds: XTEA.DEFAULT_ROUNDS,
     };
   }
@@ -394,7 +480,7 @@
       dom.inspectorErrorTitle.textContent = errorTitle || 'Inspeksi blok tidak tersedia karena proses gagal';
       dom.inspectorErrorDetail.textContent =
         errorDetail ||
-        'Periksa kembali kunci 128-bit, mode operasi, IV (untuk CBC), dan format ciphertext lalu ulangi proses.';
+        'Periksa kembali kunci 128-bit, mode operasi, IV (untuk CBC, CFB, OFB), dan format ciphertext lalu ulangi proses.';
     }
   }
 
@@ -404,7 +490,7 @@
       if (i === 4) {
         htmlParts.push('<span class="half-sep" aria-hidden="true"></span>');
       }
-      htmlParts.push(renderCell(items[i]));
+      htmlParts.push(renderCell(items[i], i));
     }
     return htmlParts.join('');
   }
@@ -413,7 +499,7 @@
     state.inspector.result = result;
     if (resetPage) state.inspector.page = 0;
 
-    if (!result) {
+    if (!result || result.metrics.totalBlocks === 0) {
       dom.inspectorTbody.innerHTML = '';
       setInspectorViewState('empty');
       return;
@@ -421,7 +507,7 @@
 
     setInspectorViewState('table');
 
-    const { paddedPlaintextBytes, ciphertextBytes, patternAnalysis, metrics } = result;
+    const { paddedPlaintextBytes, ciphertextBytes, keystreamBytes, patternAnalysis, metrics } = result;
     const padLen = metrics.paddingBytes;
     const totalBlocks = metrics.totalBlocks;
 
@@ -429,7 +515,13 @@
       dom.patternBanner.className = 'pattern-banner is-ecb-warning';
       const compareBtnHtml =
         state.lastSourceType === 'text'
-          ? '<button type="button" id="btn-compare-cbc" class="btn btn-secondary btn-sm">Bandingkan di Mode CBC</button>'
+          ? `
+            <div class="pattern-compare-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-compare-mode="CBC">Uji di CBC</button>
+              <button type="button" class="btn btn-outline btn-sm" data-compare-mode="CFB">Uji di CFB</button>
+              <button type="button" class="btn btn-outline btn-sm" data-compare-mode="OFB">Uji di OFB</button>
+            </div>
+          `
           : '';
 
       dom.patternBanner.innerHTML = `
@@ -450,10 +542,9 @@
         ${compareBtnHtml}
       `;
 
-      const compareBtn = document.getElementById('btn-compare-cbc');
-      if (compareBtn) {
-        compareBtn.addEventListener('click', compareCurrentWithCBC);
-      }
+      dom.patternBanner.querySelectorAll('[data-compare-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => compareCurrentWithMode(btn.dataset.compareMode));
+      });
     } else if (metrics.mode === 'CBC' && totalBlocks >= 2 && !patternAnalysis.hasDuplicatePatterns) {
       dom.patternBanner.className = 'pattern-banner is-cbc-safe';
       dom.patternBanner.innerHTML = `
@@ -470,6 +561,38 @@
           </p>
         </div>
       `;
+    } else if (metrics.mode === 'CFB') {
+      dom.patternBanner.className = 'pattern-banner is-cbc-safe';
+      dom.patternBanner.innerHTML = `
+        <div class="pattern-banner-content">
+          <div class="pattern-badge-row">
+            <span class="cbc-safe-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Mode ${escapeHtml(metrics.modeLabel)}: Cipher Feedback (Stream)
+            </span>
+            <span class="mono pattern-stat">IV: ${escapeHtml(metrics.ivHex || '')}, 0 byte padding</span>
+          </div>
+          <p class="pattern-banner-desc">
+            Antrian 64-bit diinisialisasi dengan IV lalu dienkripsi menjadi keystream, dan hasil ciphertext diumpan balik ke antrian per ${metrics.feedbackBits}-bit tanpa membutuhkan padding.
+          </p>
+        </div>
+      `;
+    } else if (metrics.mode === 'OFB') {
+      dom.patternBanner.className = 'pattern-banner is-cbc-safe';
+      dom.patternBanner.innerHTML = `
+        <div class="pattern-banner-content">
+          <div class="pattern-badge-row">
+            <span class="cbc-safe-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Mode ${escapeHtml(metrics.modeLabel)}: Output Feedback (Stream)
+            </span>
+            <span class="mono pattern-stat">IV: ${escapeHtml(metrics.ivHex || '')}, 0 byte padding</span>
+          </div>
+          <p class="pattern-banner-desc">
+            Keystream dibangkitkan dengan mengumpan balik output enkripsi antrian per ${metrics.feedbackBits}-bit secara independen dari ciphertext, sehingga kesalahan 1-bit tidak menjalar ke blok lain.
+          </p>
+        </div>
+      `;
     } else {
       dom.patternBanner.className = 'pattern-banner hidden';
       dom.patternBanner.innerHTML = '';
@@ -483,7 +606,8 @@
       padLen,
       patternAnalysis,
       startBlock,
-      pageSize
+      pageSize,
+      keystreamBytes
     );
 
     const rowsHtml = blocks
@@ -512,9 +636,14 @@
           })
           .join('');
 
-        const cipherHexCells = buildSplitHexCells(blk.ciphertextHexBytes, (hx) => {
+        const cipherHexCells = buildSplitHexCells(blk.ciphertextHexBytes, (hx, idx) => {
           const cls = isEcbDup ? 'byte-cell is-cipher-dup' : 'byte-cell is-cipher';
-          return `<span class="${cls}">${hx}</span>`;
+          const ks = blk.keystreamHexBytes ? blk.keystreamHexBytes[idx] : null;
+          const pt = blk.plaintextBytes[idx].hex;
+          const titleAttr = ks
+            ? ` title="Keystream 0x${ks} XOR Plaintext 0x${pt} = 0x${hx}"`
+            : '';
+          return `<span class="${cls}"${titleAttr}>${hx}</span>`;
         });
 
         const statusBadges = [];
@@ -528,8 +657,17 @@
             `<span class="row-pad-badge">PKCS#7 (+${blk.paddingCount} byte)</span>`
           );
         }
+        if (blk.isPartial) {
+          statusBadges.push(
+            `<span class="row-stream-badge">Parsial (${blk.byteCount}/8 byte, tanpa padding)</span>`
+          );
+        }
         if (statusBadges.length === 0) {
-          statusBadges.push('<span class="row-normal-badge">Blok unik</span>');
+          statusBadges.push(
+            metrics.usesPadding
+              ? '<span class="row-normal-badge">Blok unik</span>'
+              : '<span class="row-normal-badge">Stream unik</span>'
+          );
         }
 
         const blockNoStr = '#' + String(blk.blockNumber).padStart(2, '0');
@@ -569,6 +707,16 @@
 
   /* Text encryption and decryption */
 
+  function formatEncryptSummary(metrics, formatName) {
+    if (metrics.usesPadding) {
+      return `${metrics.inputBytes} byte plaintext + ${metrics.paddingBytes} byte PKCS#7 padding menjadi ${metrics.totalBlocks} blok (${metrics.outputBytes} byte ciphertext ${formatName}).`;
+    }
+    if (metrics.inputBytes === 0) {
+      return `Input kosong menghasilkan 0 byte ciphertext pada mode stream ${metrics.modeLabel} (tanpa padding).`;
+    }
+    return `${metrics.inputBytes} byte plaintext dienkripsi tanpa padding (stream ${metrics.modeLabel}) menjadi ${metrics.outputBytes} byte ciphertext ${formatName}.`;
+  }
+
   function handleEncryptText() {
     clearAlert(dom.textAlert);
     const plaintext = dom.textInput.value;
@@ -593,8 +741,8 @@
       showAlert(
         dom.textAlert,
         'success',
-        `Enkripsi ${result.mode} berhasil (${elapsed} ms)`,
-        `${result.metrics.inputBytes} byte plaintext + ${result.metrics.paddingBytes} byte PKCS#7 padding menjadi ${result.metrics.totalBlocks} blok (${result.metrics.outputBytes} byte ciphertext ${state.cipherFormat.toUpperCase()}).`
+        `Enkripsi ${result.modeLabel} berhasil (${elapsed} ms)`,
+        formatEncryptSummary(result.metrics, state.cipherFormat.toUpperCase())
       );
     } catch (err) {
       showAlert(dom.textAlert, 'error', 'Enkripsi gagal', err.message);
@@ -623,12 +771,14 @@
       updateMetricsFromResult(result);
       renderInspector(result, true);
 
-      showAlert(
-        dom.textAlert,
-        'success',
-        `Dekripsi ${result.mode} dan validasi PKCS#7 berhasil (${elapsed} ms)`,
-        `${result.metrics.paddingBytes} byte padding PKCS#7 dihapus; pulih ${result.metrics.outputBytes} byte plaintext UTF-8.`
-      );
+      const decryptTitle = result.usesPadding
+        ? `Dekripsi ${result.modeLabel} dan validasi PKCS#7 berhasil (${elapsed} ms)`
+        : `Dekripsi ${result.modeLabel} berhasil (${elapsed} ms)`;
+      const decryptDetail = result.usesPadding
+        ? `${result.metrics.paddingBytes} byte padding PKCS#7 dihapus; pulih ${result.metrics.outputBytes} byte plaintext UTF-8.`
+        : `Mode stream tanpa padding; pulih ${result.metrics.outputBytes} byte plaintext UTF-8.`;
+
+      showAlert(dom.textAlert, 'success', decryptTitle, decryptDetail);
     } catch (err) {
       dom.textOutput.value = '';
       dom.textOutputMeta.textContent = 'Dekripsi gagal';
@@ -659,10 +809,10 @@
     dom.inspectorSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  function compareCurrentWithCBC() {
-    state.mode = 'CBC';
+  function compareCurrentWithMode(targetMode) {
+    state.mode = targetMode;
     const ivClean = dom.ivInput.value.replace(/\s+/g, '');
-    if (!/^[0-9a-fA-F]{16}$/.test(ivClean)) {
+    if (MODE_META[targetMode].usesIV && !/^[0-9a-fA-F]{16}$/.test(ivClean)) {
       dom.ivInput.value = XTEA.generateRandomIV();
     }
     updateModeUI();
@@ -673,7 +823,7 @@
     }
 
     handleEncryptText();
-    showToast('Mode diubah ke CBC dengan IV 64-bit. Semua blok ciphertext kini berbeda.');
+    showToast(`Mode diubah ke ${getActiveModeLabel()} dengan IV 64-bit. Semua blok ciphertext kini berbeda.`);
   }
 
   function handleSwapOutputToInput() {
@@ -792,7 +942,7 @@
     if (!state.selectedFile || state.isProcessingFile) return;
 
     const targetFile = state.selectedFile;
-    setFileProcessingState(true, `Mengenkripsi "${targetFile.name}" (${state.mode})...`);
+    setFileProcessingState(true, `Mengenkripsi "${targetFile.name}" (${getActiveModeLabel()})...`);
 
     runWithPaintFrame(() => {
       try {
@@ -810,14 +960,17 @@
           crc32: outCrc,
           inputSize: result.metrics.inputBytes,
           outputSize: result.metrics.outputBytes,
-          mode: result.mode,
+          mode: result.modeLabel,
         };
         state.lastSourceType = 'file';
 
+        const padSummary = result.usesPadding
+          ? `(+${result.metrics.paddingBytes}B PKCS#7)`
+          : '(stream tanpa padding)';
         dom.fileResultBadge.className = 'status-tag tag-ok';
-        dom.fileResultBadge.textContent = `Enkripsi ${result.mode} selesai (${elapsed} ms)`;
+        dom.fileResultBadge.textContent = `Enkripsi ${result.modeLabel} selesai (${elapsed} ms)`;
         dom.fileResultName.textContent = outputName;
-        dom.fileResultMeta.textContent = `${formatFileSize(result.metrics.outputBytes)}, ${result.metrics.totalBlocks.toLocaleString('id-ID')} blok (+${result.metrics.paddingBytes}B PKCS#7), CRC-32: ${outCrc}`;
+        dom.fileResultMeta.textContent = `${formatFileSize(result.metrics.outputBytes)}, ${result.metrics.totalBlocks.toLocaleString('id-ID')} blok ${padSummary}, CRC-32: ${outCrc}`;
         dom.fileResultCard.classList.remove('hidden');
 
         updateMetricsFromResult(result);
@@ -826,7 +979,7 @@
         showAlert(
           dom.fileAlert,
           'success',
-          `File berhasil dienkripsi (${result.mode})`,
+          `File berhasil dienkripsi (${result.modeLabel})`,
           `Hasil siap sebagai "${outputName}". Klik Unduh File atau Muat ke Input (Round-Trip) untuk menguji dekripsi.`
         );
       } catch (err) {
@@ -844,7 +997,7 @@
     if (!state.selectedFile || state.isProcessingFile) return;
 
     const targetFile = state.selectedFile;
-    setFileProcessingState(true, `Mendekripsi "${targetFile.name}" (${state.mode})...`);
+    setFileProcessingState(true, `Mendekripsi "${targetFile.name}" (${getActiveModeLabel()})...`);
 
     runWithPaintFrame(() => {
       try {
@@ -862,14 +1015,24 @@
           crc32: outCrc,
           inputSize: result.metrics.inputBytes,
           outputSize: result.metrics.outputBytes,
-          mode: result.mode,
+          mode: result.modeLabel,
         };
         state.lastSourceType = 'file';
 
+        const decBadge = result.usesPadding
+          ? `Dekripsi ${result.modeLabel} terverifikasi (${elapsed} ms)`
+          : `Dekripsi ${result.modeLabel} selesai (${elapsed} ms)`;
+        const decMetaPad = result.usesPadding
+          ? `PKCS#7 -${result.metrics.paddingBytes}B valid`
+          : 'stream tanpa padding';
+        const decAlertDetail = result.usesPadding
+          ? `Integritas PKCS#7 terverifikasi. File "${outputName}" (${result.metrics.outputBytes.toLocaleString('id-ID')} byte, CRC-32: ${outCrc}) siap diunduh.`
+          : `Dekripsi stream selesai. File "${outputName}" (${result.metrics.outputBytes.toLocaleString('id-ID')} byte, CRC-32: ${outCrc}) siap diunduh.`;
+
         dom.fileResultBadge.className = 'status-tag tag-ok';
-        dom.fileResultBadge.textContent = `Dekripsi ${result.mode} terverifikasi (${elapsed} ms)`;
+        dom.fileResultBadge.textContent = decBadge;
         dom.fileResultName.textContent = outputName;
-        dom.fileResultMeta.textContent = `${formatFileSize(result.metrics.outputBytes)}, PKCS#7 -${result.metrics.paddingBytes}B valid, CRC-32: ${outCrc}`;
+        dom.fileResultMeta.textContent = `${formatFileSize(result.metrics.outputBytes)}, ${decMetaPad}, CRC-32: ${outCrc}`;
         dom.fileResultCard.classList.remove('hidden');
 
         updateMetricsFromResult(result);
@@ -878,8 +1041,8 @@
         showAlert(
           dom.fileAlert,
           'success',
-          `File berhasil didekripsi (${result.mode})`,
-          `Integritas PKCS#7 terverifikasi. File "${outputName}" (${result.metrics.outputBytes.toLocaleString('id-ID')} byte, CRC-32: ${outCrc}) siap diunduh.`
+          `File berhasil didekripsi (${result.modeLabel})`,
+          decAlertDetail
         );
       } catch (err) {
         dom.fileResultCard.classList.add('hidden');
@@ -972,8 +1135,8 @@
         showAlert(
           dom.textAlert,
           'success',
-          `Enkripsi ${state.lastTextResult.mode} berhasil`,
-          `${m.inputBytes} byte plaintext + ${m.paddingBytes} byte PKCS#7 padding menjadi ${m.totalBlocks} blok (${m.outputBytes} byte ciphertext ${format.toUpperCase()}).`
+          `Enkripsi ${m.modeLabel} berhasil`,
+          formatEncryptSummary(m, format.toUpperCase())
         );
       }
     }
@@ -1012,14 +1175,30 @@
       });
 
       btn.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        let nextIdx = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          nextIdx = (index + 1) % dom.modeBtns.length;
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          nextIdx = (index - 1 + dom.modeBtns.length) % dom.modeBtns.length;
+        } else if (e.key === 'Home') {
+          nextIdx = 0;
+        } else if (e.key === 'End') {
+          nextIdx = dom.modeBtns.length - 1;
+        }
+        if (nextIdx !== null) {
           e.preventDefault();
-          const nextIdx = (index + 1) % dom.modeBtns.length;
           const nextBtn = dom.modeBtns[nextIdx];
           state.mode = nextBtn.dataset.mode;
           updateModeUI();
           nextBtn.focus();
         }
+      });
+    });
+
+    dom.feedbackBitBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.feedbackBits = Number(btn.dataset.feedbackBits);
+        updateModeUI();
       });
     });
 

@@ -1,16 +1,4 @@
-/**
- * XTEA Block Cipher Engine (Pure Vanilla JavaScript — From Scratch)
- * =================================================================
- * Algoritma : XTEA (eXtended Tiny Encryption Algorithm, Needham & Wheeler 1997)
- * Blok      : 64-bit (8 byte) diproses sebagai dua uint32 Big-Endian (DataView)
- * Kunci     : 128-bit (16 byte) dibagi menjadi empat sub-kunci uint32 Big-Endian
- * Putaran   : 32 siklus (64 Feistel rounds), DELTA = 0x9E3779B9
- * Padding   : PKCS#7 (kelipatan 8 byte) dengan validasi unpadding ketat
- * Mode      : ECB (Electronic Codebook) & CBC (Cipher Block Chaining, IV 64-bit)
- *
- * Implementasi murni tanpa library kriptografi eksternal ataupun Web Crypto API
- * untuk proses enkripsi/dekripsi.
- */
+/* XTEA-64/128 pure Vanilla JS engine supporting ECB, CBC, CFB (8/64-bit), and OFB (8/64-bit). */
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -21,48 +9,32 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const BLOCK_SIZE = 8;        // 64-bit
-  const KEY_SIZE = 16;         // 128-bit
-  const DEFAULT_ROUNDS = 32;   // 32 siklus = 64 Feistel rounds
-  const DELTA = 0x9E3779B9;    // floor((sqrt(5) - 1) * 2^31)
+  const BLOCK_SIZE = 8;
+  const KEY_SIZE = 16;
+  const DEFAULT_ROUNDS = 32;
+  const DELTA = 0x9E3779B9;
+  const SUPPORTED_MODES = ['ECB', 'CBC', 'CFB', 'OFB'];
+  const DEFAULT_FEEDBACK_BITS = 8;
 
   const textEncoder = new TextEncoder();
   const textDecoderStrict = new TextDecoder('utf-8', { fatal: true });
 
-  // =========================================================================
-  // 1. Utilitas Konversi Data (UTF-8, Hex, Base64, Random)
-  // =========================================================================
+  /* Data encoding and random byte helpers */
 
-  /**
-   * Mengonversi string UTF-8 ke Uint8Array.
-   * @param {string} str
-   * @returns {Uint8Array}
-   */
   function utf8ToBytes(str) {
     return textEncoder.encode(String(str));
   }
 
-  /**
-   * Mengonversi Uint8Array ke string UTF-8 dengan validasi ketat.
-   * @param {Uint8Array} bytes
-   * @returns {string}
-   */
   function bytesToUtf8(bytes) {
     try {
       return textDecoderStrict.decode(bytes);
     } catch (_err) {
       throw new Error(
-        'Hasil dekripsi bukan teks UTF-8 yang valid. Pastikan Kunci, IV (pada mode CBC), dan Mode Operasi sama persis dengan saat enkripsi.'
+        'Hasil dekripsi bukan teks UTF-8 yang valid. Pastikan Kunci, IV (untuk CBC, CFB, OFB), ukuran segmen, dan Mode Operasi sama persis dengan saat enkripsi.'
       );
     }
   }
 
-  /**
-   * Mengonversi Uint8Array menjadi string Heksadesimal huruf kapital.
-   * @param {Uint8Array} bytes
-   * @param {string} [separator='']
-   * @returns {string}
-   */
   function bytesToHex(bytes, separator = '') {
     const parts = new Array(bytes.length);
     for (let i = 0; i < bytes.length; i++) {
@@ -71,12 +43,6 @@
     return parts.join(separator);
   }
 
-  /**
-   * Mengonversi string Heksadesimal menjadi Uint8Array dengan validasi ketat.
-   * @param {string} hexStr
-   * @param {string} [label='Hex']
-   * @returns {Uint8Array}
-   */
   function hexToBytes(hexStr, label = 'Hex') {
     const cleaned = String(hexStr || '').replace(/\s+/g, '');
     if (cleaned.length === 0) {
@@ -99,11 +65,6 @@
     return bytes;
   }
 
-  /**
-   * Mengonversi Uint8Array ke Base64 secara aman untuk ukuran data besar.
-   * @param {Uint8Array} bytes
-   * @returns {string}
-   */
   function bytesToBase64(bytes) {
     const alphabet =
       'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -125,11 +86,6 @@
     return result;
   }
 
-  /**
-   * Mengonversi string Base64 ke Uint8Array dengan validasi ketat (pure JS).
-   * @param {string} base64Str
-   * @returns {Uint8Array}
-   */
   function base64ToBytes(base64Str) {
     const cleaned = String(base64Str || '').replace(/\s+/g, '');
     if (cleaned.length === 0) {
@@ -175,11 +131,6 @@
     return output;
   }
 
-  /**
-   * Menghasilkan byte acak kriptografis (CSPRNG) untuk Key/IV generator.
-   * @param {number} length
-   * @returns {Uint8Array}
-   */
   function getRandomBytes(length) {
     const out = new Uint8Array(length);
     if (
@@ -196,11 +147,6 @@
     return out;
   }
 
-  /**
-   * Menghasilkan kunci acak 128-bit (16 karakter ASCII aman atau 32 karakter Hex).
-   * @param {'utf8'|'hex'} [format='utf8']
-   * @returns {string}
-   */
   function generateRandomKey(format = 'utf8') {
     if (format === 'hex') {
       return bytesToHex(getRandomBytes(KEY_SIZE));
@@ -215,37 +161,12 @@
     return key;
   }
 
-  /**
-   * Menghasilkan IV acak 64-bit (8 byte / 16 karakter Hex).
-   * @returns {string}
-   */
   function generateRandomIV() {
     return bytesToHex(getRandomBytes(BLOCK_SIZE));
   }
 
-  // =========================================================================
-  // 2. Normalisasi Kunci 128-bit & Validasi IV 64-bit
-  // =========================================================================
+  /* 128-bit key normalization and 64-bit IV validation */
 
-  /**
-   * Menormalisasi kunci menjadi tepat 16 byte (128-bit):
-   * - Jika < 16 byte: di-pad dengan byte 0x00 di sebelah kanan.
-   * - Jika > 16 byte: dipotong menjadi 16 byte pertama.
-   * - Dipecah menjadi 4 sub-kunci uint32 Big-Endian menggunakan DataView.
-   *
-   * @param {string|Uint8Array} keyInput
-   * @param {'utf8'|'hex'} [format='utf8']
-   * @returns {{
-   *   keyBytes: Uint8Array,
-   *   subkeys: Uint32Array,
-   *   originalLength: number,
-   *   status: 'empty'|'padded'|'exact'|'truncated',
-   *   paddedBytes: number,
-   *   truncatedBytes: number,
-   *   keyHex: string,
-   *   subkeysHex: string[]
-   * }}
-   */
   function normalizeKey(keyInput, format = 'utf8') {
     let rawBytes;
     if (keyInput instanceof Uint8Array) {
@@ -257,7 +178,8 @@
     }
 
     const originalLength = rawBytes.length;
-    const keyBytes = new Uint8Array(KEY_SIZE); // otomatis terisi 0x00
+    /* Right-pad short keys with 0x00 or truncate long keys to 16 bytes. */
+    const keyBytes = new Uint8Array(KEY_SIZE);
     const copyLen = Math.min(originalLength, KEY_SIZE);
     for (let i = 0; i < copyLen; i++) {
       keyBytes[i] = rawBytes[i];
@@ -277,7 +199,6 @@
       truncatedBytes = originalLength - KEY_SIZE;
     }
 
-    // Ekstrak 4 sub-kunci uint32 Big-Endian menggunakan DataView
     const view = new DataView(
       keyBytes.buffer,
       keyBytes.byteOffset,
@@ -302,12 +223,7 @@
     };
   }
 
-  /**
-   * Memvalidasi dan mengonversi IV 64-bit (8 byte / 16 karakter Hex).
-   * @param {string|Uint8Array} ivInput
-   * @returns {Uint8Array}
-   */
-  function parseIV(ivInput) {
+  function parseIV(ivInput, modeName = 'CBC') {
     if (ivInput instanceof Uint8Array) {
       if (ivInput.length !== BLOCK_SIZE) {
         throw new Error(
@@ -320,7 +236,7 @@
     const cleaned = String(ivInput || '').replace(/\s+/g, '');
     if (cleaned.length === 0) {
       throw new Error(
-        'Mode CBC memerlukan IV 64-bit (16 karakter Heksadesimal). Masukkan IV atau klik "Generate Random IV".'
+        `Mode ${modeName} memerlukan IV 64-bit (16 karakter Heksadesimal). Masukkan IV atau klik "Acak IV".`
       );
     }
     if (!/^[0-9a-fA-F]+$/.test(cleaned)) {
@@ -330,25 +246,27 @@
     }
     if (cleaned.length !== 16) {
       throw new Error(
-        `IV pada mode CBC harus tepat 16 karakter Hex (8 byte / 64-bit), saat ini ${cleaned.length} karakter.`
+        `IV pada mode ${modeName} harus tepat 16 karakter Hex (8 byte / 64-bit), saat ini ${cleaned.length} karakter.`
       );
     }
     return hexToBytes(cleaned, 'IV');
   }
 
-  // =========================================================================
-  // 3. Inti Algoritma XTEA (Blok 64-bit, 32 Siklus / 64 Feistel Rounds)
-  // =========================================================================
+  function resolveFeedbackBits(mode, feedbackBits) {
+    if (mode !== 'CFB' && mode !== 'OFB') {
+      return null;
+    }
+    const bits = Number(feedbackBits || DEFAULT_FEEDBACK_BITS);
+    if (bits !== 8 && bits !== 64) {
+      throw new Error(
+        `Ukuran segmen feedback (${bits}-bit) tidak didukung. Gunakan 8-bit atau 64-bit.`
+      );
+    }
+    return bits;
+  }
 
-  /**
-   * Mengenkripsi satu blok 8 byte (64-bit) menggunakan XTEA.
-   * Menggunakan DataView Big-Endian dan operasi unsigned 32-bit (>>> 0).
-   *
-   * @param {Uint8Array} block8 - Array 8 byte
-   * @param {Uint32Array} subkeys - 4 sub-kunci uint32
-   * @param {number} [rounds=32] - Jumlah siklus (32 siklus = 64 Feistel rounds)
-   * @returns {Uint8Array}
-   */
+  /* Core XTEA 64-bit block cipher (32 cycles / 64 Feistel rounds, Big-Endian) */
+
   function encryptBlock(block8, subkeys, rounds = DEFAULT_ROUNDS) {
     const inView = new DataView(block8.buffer, block8.byteOffset, BLOCK_SIZE);
     let v0 = inView.getUint32(0, false) >>> 0;
@@ -356,15 +274,12 @@
     let sum = 0;
 
     for (let i = 0; i < rounds; i++) {
-      // Feistel round ganjil: update v0
       const f1 = ((((v1 << 4) ^ (v1 >>> 5)) >>> 0) + v1) >>> 0;
       const k1 = (sum + subkeys[sum & 3]) >>> 0;
       v0 = (v0 + ((f1 ^ k1) >>> 0)) >>> 0;
 
-      // Tambahkan konstanta penjadwalan kunci DELTA
       sum = (sum + DELTA) >>> 0;
 
-      // Feistel round genap: update v1
       const f2 = ((((v0 << 4) ^ (v0 >>> 5)) >>> 0) + v0) >>> 0;
       const k2 = (sum + subkeys[(sum >>> 11) & 3]) >>> 0;
       v1 = (v1 + ((f2 ^ k2) >>> 0)) >>> 0;
@@ -377,15 +292,6 @@
     return out;
   }
 
-  /**
-   * Mendekripsi satu blok 8 byte (64-bit) menggunakan XTEA.
-   * Menggunakan DataView Big-Endian dan operasi unsigned 32-bit (>>> 0).
-   *
-   * @param {Uint8Array} block8 - Array 8 byte
-   * @param {Uint32Array} subkeys - 4 sub-kunci uint32
-   * @param {number} [rounds=32] - Jumlah siklus (32 siklus = 64 Feistel rounds)
-   * @returns {Uint8Array}
-   */
   function decryptBlock(block8, subkeys, rounds = DEFAULT_ROUNDS) {
     const inView = new DataView(block8.buffer, block8.byteOffset, BLOCK_SIZE);
     let v0 = inView.getUint32(0, false) >>> 0;
@@ -393,15 +299,12 @@
     let sum = Math.imul(DELTA, rounds) >>> 0;
 
     for (let i = 0; i < rounds; i++) {
-      // Kebalikan Feistel round genap: pulihkan v1
       const f2 = ((((v0 << 4) ^ (v0 >>> 5)) >>> 0) + v0) >>> 0;
       const k2 = (sum + subkeys[(sum >>> 11) & 3]) >>> 0;
       v1 = (v1 - ((f2 ^ k2) >>> 0)) >>> 0;
 
-      // Kurangi konstanta DELTA
       sum = (sum - DELTA) >>> 0;
 
-      // Kebalikan Feistel round ganjil: pulihkan v0
       const f1 = ((((v1 << 4) ^ (v1 >>> 5)) >>> 0) + v1) >>> 0;
       const k1 = (sum + subkeys[sum & 3]) >>> 0;
       v0 = (v0 - ((f1 ^ k1) >>> 0)) >>> 0;
@@ -414,12 +317,6 @@
     return out;
   }
 
-  /**
-   * Operasi XOR per-byte untuk dua blok 8 byte (digunakan pada mode CBC).
-   * @param {Uint8Array} a
-   * @param {Uint8Array} b
-   * @returns {Uint8Array}
-   */
   function xorBlock(a, b) {
     const out = new Uint8Array(BLOCK_SIZE);
     for (let i = 0; i < BLOCK_SIZE; i++) {
@@ -428,17 +325,16 @@
     return out;
   }
 
-  // =========================================================================
-  // 4. PKCS#7 Padding & Validasi Unpadding Ketat
-  // =========================================================================
+  /* Shift the 8-byte feedback queue left by 1 byte and append nextByte at the right edge. */
+  function shiftQueueLeft1(queue, nextByte) {
+    for (let i = 0; i < BLOCK_SIZE - 1; i++) {
+      queue[i] = queue[i + 1];
+    }
+    queue[BLOCK_SIZE - 1] = nextByte;
+  }
 
-  /**
-   * Menambahkan PKCS#7 padding agar panjang data menjadi kelipatan 8 byte.
-   * Jika panjang data sudah kelipatan 8 byte, tetap ditambahkan 1 blok penuh (8 byte 0x08).
-   *
-   * @param {Uint8Array} data
-   * @returns {{ padded: Uint8Array, padLen: number }}
-   */
+  /* PKCS#7 padding and strict unpadding (used by ECB and CBC) */
+
   function pkcs7Pad(data) {
     const padLen = BLOCK_SIZE - (data.length % BLOCK_SIZE);
     const padded = new Uint8Array(data.length + padLen);
@@ -447,19 +343,9 @@
     return { padded, padLen };
   }
 
-  /**
-   * Menghapus dan memvalidasi PKCS#7 padding secara ketat.
-   * Memeriksa panjang blok, rentang nilai byte terakhir (1..8), dan konsistensi
-   * seluruh byte padding di akhir data.
-   *
-   * @param {Uint8Array} data
-   * @returns {{ unpadded: Uint8Array, padLen: number }}
-   */
   function pkcs7Unpad(data) {
     if (!(data instanceof Uint8Array) || data.length === 0) {
-      throw new Error(
-        'Dekripsi gagal: data ciphertext kosong.'
-      );
+      throw new Error('Dekripsi gagal: data ciphertext kosong.');
     }
     if (data.length % BLOCK_SIZE !== 0) {
       throw new Error(
@@ -486,7 +372,7 @@
             .toUpperCase()}, diharapkan 0x${padLen
             .toString(16)
             .padStart(2, '0')
-            .toUpperCase()}). Periksa kembali Kunci, IV (pada mode CBC), dan Mode Operasi Anda.`
+            .toUpperCase()}). Periksa kembali Kunci, IV, dan Mode Operasi Anda.`
         );
       }
     }
@@ -497,27 +383,84 @@
     };
   }
 
-  // =========================================================================
-  // 5. Analisis Pola Blok & Generator Metadata Block Inspector
-  // =========================================================================
+  /* Stream-feedback engines (CFB-8, CFB-64, OFB-8, OFB-64) */
 
-  /**
-   * Menganalisis seluruh blok ciphertext untuk mendeteksi pola blok identik (terutama pada ECB).
-   * @param {Uint8Array} ciphertextBytes
-   * @param {'ECB'|'CBC'} mode
-   * @returns {{
-   *   totalBlocks: number,
-   *   hasDuplicatePatterns: boolean,
-   *   duplicateGroupCount: number,
-   *   affectedBlockCount: number,
-   *   duplicateMap: Object.<string, { groupId: number, count: number, blockNumbers: number[] }>
-   * }}
-   */
+  /* Both encryption and decryption in CFB and OFB call encryptBlock on the register so both sides generate the identical keystream. */
+  function runCFB(inputBytes, subkeys, ivBytes, rounds, feedbackBits, isEncrypt) {
+    const len = inputBytes.length;
+    const outputBytes = new Uint8Array(len);
+    const keystreamBytes = new Uint8Array(len);
+    const queue = ivBytes.slice();
+
+    if (feedbackBits === 8) {
+      for (let i = 0; i < len; i++) {
+        const encryptedQueue = encryptBlock(queue, subkeys, rounds);
+        const ksByte = encryptedQueue[0];
+        const outByte = inputBytes[i] ^ ksByte;
+        keystreamBytes[i] = ksByte;
+        outputBytes[i] = outByte;
+        shiftQueueLeft1(queue, isEncrypt ? outByte : inputBytes[i]);
+      }
+    } else {
+      for (let offset = 0; offset < len; offset += BLOCK_SIZE) {
+        const encryptedQueue = encryptBlock(queue, subkeys, rounds);
+        const chunkLen = Math.min(BLOCK_SIZE, len - offset);
+        for (let j = 0; j < chunkLen; j++) {
+          const ksByte = encryptedQueue[j];
+          const outByte = inputBytes[offset + j] ^ ksByte;
+          keystreamBytes[offset + j] = ksByte;
+          outputBytes[offset + j] = outByte;
+        }
+        if (chunkLen === BLOCK_SIZE) {
+          const cipherChunk = isEncrypt
+            ? outputBytes.subarray(offset, offset + BLOCK_SIZE)
+            : inputBytes.subarray(offset, offset + BLOCK_SIZE);
+          queue.set(cipherChunk, 0);
+        }
+      }
+    }
+
+    return { outputBytes, keystreamBytes };
+  }
+
+  function runOFB(inputBytes, subkeys, ivBytes, rounds, feedbackBits) {
+    const len = inputBytes.length;
+    const outputBytes = new Uint8Array(len);
+    const keystreamBytes = new Uint8Array(len);
+    const queue = ivBytes.slice();
+
+    if (feedbackBits === 8) {
+      for (let i = 0; i < len; i++) {
+        const encryptedQueue = encryptBlock(queue, subkeys, rounds);
+        const ksByte = encryptedQueue[0];
+        keystreamBytes[i] = ksByte;
+        outputBytes[i] = inputBytes[i] ^ ksByte;
+        shiftQueueLeft1(queue, ksByte);
+      }
+    } else {
+      for (let offset = 0; offset < len; offset += BLOCK_SIZE) {
+        const encryptedQueue = encryptBlock(queue, subkeys, rounds);
+        const chunkLen = Math.min(BLOCK_SIZE, len - offset);
+        for (let j = 0; j < chunkLen; j++) {
+          const ksByte = encryptedQueue[j];
+          keystreamBytes[offset + j] = ksByte;
+          outputBytes[offset + j] = inputBytes[offset + j] ^ ksByte;
+        }
+        queue.set(encryptedQueue, 0);
+      }
+    }
+
+    return { outputBytes, keystreamBytes };
+  }
+
+  /* Block pattern analyzer and inspector metadata builder */
+
   function analyzeCiphertextPatterns(ciphertextBytes, mode) {
-    const totalBlocks = Math.floor(ciphertextBytes.length / BLOCK_SIZE);
+    const totalFullBlocks = Math.floor(ciphertextBytes.length / BLOCK_SIZE);
+    const totalBlocks = Math.ceil(ciphertextBytes.length / BLOCK_SIZE);
     const occurrences = new Map();
 
-    for (let i = 0; i < totalBlocks; i++) {
+    for (let i = 0; i < totalFullBlocks; i++) {
       const slice = ciphertextBytes.subarray(i * BLOCK_SIZE, (i + 1) * BLOCK_SIZE);
       const hex = bytesToHex(slice);
       let list = occurrences.get(hex);
@@ -525,7 +468,7 @@
         list = [];
         occurrences.set(hex, list);
       }
-      list.push(i + 1); // nomor blok 1-based
+      list.push(i + 1);
     }
 
     const duplicateMap = Object.create(null);
@@ -554,40 +497,37 @@
     };
   }
 
-  /**
-   * Membangun detail inspeksi per blok untuk rentang indeks tertentu (mendukung pagination file besar).
-   * @param {Uint8Array} paddedPlaintext
-   * @param {Uint8Array} ciphertextBytes
-   * @param {number} padLen
-   * @param {object} patternAnalysis
-   * @param {number} [startBlock=0] - Indeks blok 0-based
-   * @param {number} [limit=64] - Jumlah maksimum blok yang dikembalikan
-   * @returns {Array<object>}
-   */
   function getBlockInspectionRange(
     paddedPlaintext,
     ciphertextBytes,
     padLen,
     patternAnalysis,
     startBlock = 0,
-    limit = 64
+    limit = 64,
+    keystreamBytes = null
   ) {
-    const totalBlocks = Math.floor(paddedPlaintext.length / BLOCK_SIZE);
+    const totalBlocks = Math.ceil(paddedPlaintext.length / BLOCK_SIZE);
     const endBlock = Math.min(totalBlocks, startBlock + limit);
     const blocks = [];
 
     for (let b = startBlock; b < endBlock; b++) {
       const offset = b * BLOCK_SIZE;
+      const byteCount = Math.min(BLOCK_SIZE, paddedPlaintext.length - offset);
       const isLastBlock = b === totalBlocks - 1;
-      const paddingStartInBlock = isLastBlock ? BLOCK_SIZE - padLen : BLOCK_SIZE;
+      const paddingStartInBlock =
+        isLastBlock && padLen > 0 ? byteCount - padLen : byteCount;
 
-      const pSlice = paddedPlaintext.subarray(offset, offset + BLOCK_SIZE);
-      const cSlice = ciphertextBytes.subarray(offset, offset + BLOCK_SIZE);
+      const pSlice = paddedPlaintext.subarray(offset, offset + byteCount);
+      const cSlice = ciphertextBytes.subarray(offset, offset + byteCount);
+      const kSlice = keystreamBytes
+        ? keystreamBytes.subarray(offset, offset + byteCount)
+        : null;
 
-      const plaintextBytesInfo = new Array(BLOCK_SIZE);
-      const ciphertextHexBytes = new Array(BLOCK_SIZE);
+      const plaintextBytesInfo = new Array(byteCount);
+      const ciphertextHexBytes = new Array(byteCount);
+      const keystreamHexBytes = kSlice ? new Array(byteCount) : null;
 
-      for (let j = 0; j < BLOCK_SIZE; j++) {
+      for (let j = 0; j < byteCount; j++) {
         const val = pSlice[j];
         const isPadding = j >= paddingStartInBlock;
         const isPrintable = !isPadding && val >= 0x20 && val <= 0x7e;
@@ -602,19 +542,31 @@
           .toString(16)
           .padStart(2, '0')
           .toUpperCase();
+        if (keystreamHexBytes) {
+          keystreamHexBytes[j] = kSlice[j]
+            .toString(16)
+            .padStart(2, '0')
+            .toUpperCase();
+        }
       }
 
       const cipherHexCompact = ciphertextHexBytes.join('');
-      const dupInfo = patternAnalysis.duplicateMap[cipherHexCompact] || null;
+      const dupInfo =
+        byteCount === BLOCK_SIZE
+          ? patternAnalysis.duplicateMap[cipherHexCompact] || null
+          : null;
 
       blocks.push({
         blockNumber: b + 1,
         byteOffset: offset,
+        byteCount,
+        isPartial: byteCount < BLOCK_SIZE,
         plaintextBytes: plaintextBytesInfo,
         plaintextHex: plaintextBytesInfo.map((x) => x.hex).join(' '),
         ciphertextHexBytes,
         ciphertextHex: ciphertextHexBytes.join(' '),
         ciphertextHexCompact: cipherHexCompact,
+        keystreamHexBytes,
         paddingCount: isLastBlock ? padLen : 0,
         isDuplicateCipher: Boolean(dupInfo),
         duplicateGroup: dupInfo ? dupInfo.groupId : null,
@@ -625,68 +577,95 @@
     return blocks;
   }
 
-  // =========================================================================
-  // 6. Mode Operasi ECB & CBC (Level Byte & Teks)
-  // =========================================================================
+  /* High-level ECB, CBC, CFB, and OFB byte and text operations */
 
-  /**
-   * Mengenkripsi data Uint8Array menggunakan XTEA dalam mode ECB atau CBC.
-   *
-   * @param {Uint8Array} plaintextBytes
-   * @param {object} options
-   * @param {string|Uint8Array} options.key
-   * @param {'utf8'|'hex'} [options.keyFormat='utf8']
-   * @param {'ECB'|'CBC'} [options.mode='ECB']
-   * @param {string|Uint8Array|null} [options.iv=null]
-   * @param {number} [options.rounds=32]
-   * @returns {object}
-   */
+  function isStreamMode(mode) {
+    return mode === 'CFB' || mode === 'OFB';
+  }
+
+  function formatModeLabel(mode, feedbackBits) {
+    if (isStreamMode(mode) && feedbackBits) {
+      return `${mode}-${feedbackBits}`;
+    }
+    return mode;
+  }
+
   function encryptBytes(plaintextBytes, options = {}) {
     if (!(plaintextBytes instanceof Uint8Array)) {
       throw new Error('Data plaintext harus berupa Uint8Array.');
     }
 
     const mode = String(options.mode || 'ECB').toUpperCase();
-    if (mode !== 'ECB' && mode !== 'CBC') {
-      throw new Error(`Mode operasi "${mode}" tidak didukung. Gunakan ECB atau CBC.`);
+    if (!SUPPORTED_MODES.includes(mode)) {
+      throw new Error(
+        `Mode operasi "${mode}" tidak didukung. Gunakan ECB, CBC, CFB, atau OFB.`
+      );
     }
 
     const rounds = Number.isInteger(options.rounds) && options.rounds > 0
       ? options.rounds
       : DEFAULT_ROUNDS;
 
+    const feedbackBits = resolveFeedbackBits(mode, options.feedbackBits);
     const keyInfo = normalizeKey(options.key, options.keyFormat || 'utf8');
-    const ivBytes = mode === 'CBC' ? parseIV(options.iv) : null;
+    const ivBytes = mode !== 'ECB' ? parseIV(options.iv, mode) : null;
 
-    const { padded, padLen } = pkcs7Pad(plaintextBytes);
-    const totalBlocks = padded.length / BLOCK_SIZE;
-    const ciphertextBytes = new Uint8Array(padded.length);
+    let paddedPlaintextBytes;
+    let ciphertextBytes;
+    let keystreamBytes = null;
+    let padLen = 0;
 
-    let prevBlock = ivBytes;
-    for (let i = 0; i < totalBlocks; i++) {
-      const offset = i * BLOCK_SIZE;
-      const plainBlock = padded.subarray(offset, offset + BLOCK_SIZE);
+    if (mode === 'ECB' || mode === 'CBC') {
+      const paddedObj = pkcs7Pad(plaintextBytes);
+      paddedPlaintextBytes = paddedObj.padded;
+      padLen = paddedObj.padLen;
+      const totalBlocks = paddedPlaintextBytes.length / BLOCK_SIZE;
+      ciphertextBytes = new Uint8Array(paddedPlaintextBytes.length);
 
-      let cipherBlock;
-      if (mode === 'ECB') {
-        cipherBlock = encryptBlock(plainBlock, keyInfo.subkeys, rounds);
-      } else {
-        const xored = xorBlock(plainBlock, prevBlock);
-        cipherBlock = encryptBlock(xored, keyInfo.subkeys, rounds);
-        prevBlock = cipherBlock;
+      let prevBlock = ivBytes;
+      for (let i = 0; i < totalBlocks; i++) {
+        const offset = i * BLOCK_SIZE;
+        const plainBlock = paddedPlaintextBytes.subarray(offset, offset + BLOCK_SIZE);
+
+        let cipherBlock;
+        if (mode === 'ECB') {
+          cipherBlock = encryptBlock(plainBlock, keyInfo.subkeys, rounds);
+        } else {
+          const xored = xorBlock(plainBlock, prevBlock);
+          cipherBlock = encryptBlock(xored, keyInfo.subkeys, rounds);
+          prevBlock = cipherBlock;
+        }
+        ciphertextBytes.set(cipherBlock, offset);
       }
-
-      ciphertextBytes.set(cipherBlock, offset);
+    } else if (mode === 'CFB') {
+      paddedPlaintextBytes = plaintextBytes;
+      const res = runCFB(plaintextBytes, keyInfo.subkeys, ivBytes, rounds, feedbackBits, true);
+      ciphertextBytes = res.outputBytes;
+      keystreamBytes = res.keystreamBytes;
+    } else {
+      paddedPlaintextBytes = plaintextBytes;
+      const res = runOFB(plaintextBytes, keyInfo.subkeys, ivBytes, rounds, feedbackBits);
+      ciphertextBytes = res.outputBytes;
+      keystreamBytes = res.keystreamBytes;
     }
 
+    const totalBlocks = Math.ceil(ciphertextBytes.length / BLOCK_SIZE);
+    const lastBlockBytes =
+      ciphertextBytes.length === 0
+        ? 0
+        : ciphertextBytes.length % BLOCK_SIZE || BLOCK_SIZE;
     const patternAnalysis = analyzeCiphertextPatterns(ciphertextBytes, mode);
 
     return {
       operation: 'encrypt',
       mode,
+      modeLabel: formatModeLabel(mode, feedbackBits),
+      feedbackBits,
+      usesPadding: !isStreamMode(mode),
       ciphertextBytes,
-      paddedPlaintextBytes: padded,
+      paddedPlaintextBytes,
       plaintextBytes,
+      keystreamBytes,
       ivBytes,
       patternAnalysis,
       metrics: {
@@ -696,9 +675,13 @@
         cycles: rounds,
         feistelRounds: rounds * 2,
         mode,
+        modeLabel: formatModeLabel(mode, feedbackBits),
+        feedbackBits,
+        usesPadding: !isStreamMode(mode),
         inputBytes: plaintextBytes.length,
         outputBytes: ciphertextBytes.length,
         totalBlocks,
+        lastBlockBytes,
         paddingBytes: padLen,
         keyInfo,
         ivHex: ivBytes ? bytesToHex(ivBytes) : null,
@@ -706,74 +689,91 @@
     };
   }
 
-  /**
-   * Mendekripsi data ciphertext Uint8Array menggunakan XTEA dalam mode ECB atau CBC.
-   * Melakukan validasi PKCS#7 unpadding secara ketat.
-   *
-   * @param {Uint8Array} ciphertextBytes
-   * @param {object} options
-   * @param {string|Uint8Array} options.key
-   * @param {'utf8'|'hex'} [options.keyFormat='utf8']
-   * @param {'ECB'|'CBC'} [options.mode='ECB']
-   * @param {string|Uint8Array|null} [options.iv=null]
-   * @param {number} [options.rounds=32]
-   * @returns {object}
-   */
   function decryptBytes(ciphertextBytes, options = {}) {
     if (!(ciphertextBytes instanceof Uint8Array)) {
       throw new Error('Data ciphertext harus berupa Uint8Array.');
     }
-    if (ciphertextBytes.length === 0) {
-      throw new Error('Ciphertext kosong. Masukkan data ciphertext yang akan didekripsi.');
-    }
-    if (ciphertextBytes.length % BLOCK_SIZE !== 0) {
+
+    const mode = String(options.mode || 'ECB').toUpperCase();
+    if (!SUPPORTED_MODES.includes(mode)) {
       throw new Error(
-        `Panjang ciphertext tidak valid (${ciphertextBytes.length} byte). Ciphertext XTEA harus kelipatan 8 byte (64-bit).`
+        `Mode operasi "${mode}" tidak didukung. Gunakan ECB, CBC, CFB, atau OFB.`
       );
     }
 
-    const mode = String(options.mode || 'ECB').toUpperCase();
-    if (mode !== 'ECB' && mode !== 'CBC') {
-      throw new Error(`Mode operasi "${mode}" tidak didukung. Gunakan ECB atau CBC.`);
+    if (ciphertextBytes.length === 0) {
+      throw new Error('Ciphertext kosong. Masukkan data ciphertext yang akan didekripsi.');
+    }
+
+    const stream = isStreamMode(mode);
+    if (!stream && ciphertextBytes.length % BLOCK_SIZE !== 0) {
+      throw new Error(
+        `Panjang ciphertext tidak valid (${ciphertextBytes.length} byte). Mode ${mode} memerlukan kelipatan 8 byte (64-bit).`
+      );
     }
 
     const rounds = Number.isInteger(options.rounds) && options.rounds > 0
       ? options.rounds
       : DEFAULT_ROUNDS;
 
+    const feedbackBits = resolveFeedbackBits(mode, options.feedbackBits);
     const keyInfo = normalizeKey(options.key, options.keyFormat || 'utf8');
-    const ivBytes = mode === 'CBC' ? parseIV(options.iv) : null;
+    const ivBytes = mode !== 'ECB' ? parseIV(options.iv, mode) : null;
 
-    const totalBlocks = ciphertextBytes.length / BLOCK_SIZE;
-    const paddedPlaintextBytes = new Uint8Array(ciphertextBytes.length);
+    let paddedPlaintextBytes;
+    let unpadded;
+    let padLen = 0;
+    let keystreamBytes = null;
 
-    let prevBlock = ivBytes;
-    for (let i = 0; i < totalBlocks; i++) {
-      const offset = i * BLOCK_SIZE;
-      const cipherBlock = ciphertextBytes.subarray(offset, offset + BLOCK_SIZE);
+    if (mode === 'ECB' || mode === 'CBC') {
+      const totalBlocks = ciphertextBytes.length / BLOCK_SIZE;
+      paddedPlaintextBytes = new Uint8Array(ciphertextBytes.length);
 
-      let plainBlock;
-      if (mode === 'ECB') {
-        plainBlock = decryptBlock(cipherBlock, keyInfo.subkeys, rounds);
-      } else {
-        const decrypted = decryptBlock(cipherBlock, keyInfo.subkeys, rounds);
-        plainBlock = xorBlock(decrypted, prevBlock);
-        prevBlock = cipherBlock;
+      let prevBlock = ivBytes;
+      for (let i = 0; i < totalBlocks; i++) {
+        const offset = i * BLOCK_SIZE;
+        const cipherBlock = ciphertextBytes.subarray(offset, offset + BLOCK_SIZE);
+
+        let plainBlock;
+        if (mode === 'ECB') {
+          plainBlock = decryptBlock(cipherBlock, keyInfo.subkeys, rounds);
+        } else {
+          const decrypted = decryptBlock(cipherBlock, keyInfo.subkeys, rounds);
+          plainBlock = xorBlock(decrypted, prevBlock);
+          prevBlock = cipherBlock;
+        }
+        paddedPlaintextBytes.set(plainBlock, offset);
       }
 
-      paddedPlaintextBytes.set(plainBlock, offset);
+      const unpaddedObj = pkcs7Unpad(paddedPlaintextBytes);
+      unpadded = unpaddedObj.unpadded;
+      padLen = unpaddedObj.padLen;
+    } else if (mode === 'CFB') {
+      const res = runCFB(ciphertextBytes, keyInfo.subkeys, ivBytes, rounds, feedbackBits, false);
+      paddedPlaintextBytes = res.outputBytes;
+      unpadded = res.outputBytes;
+      keystreamBytes = res.keystreamBytes;
+    } else {
+      const res = runOFB(ciphertextBytes, keyInfo.subkeys, ivBytes, rounds, feedbackBits);
+      paddedPlaintextBytes = res.outputBytes;
+      unpadded = res.outputBytes;
+      keystreamBytes = res.keystreamBytes;
     }
 
-    // Validasi PKCS#7 unpadding secara ketat
-    const { unpadded, padLen } = pkcs7Unpad(paddedPlaintextBytes);
+    const totalBlocks = Math.ceil(ciphertextBytes.length / BLOCK_SIZE);
+    const lastBlockBytes = ciphertextBytes.length % BLOCK_SIZE || BLOCK_SIZE;
     const patternAnalysis = analyzeCiphertextPatterns(ciphertextBytes, mode);
 
     return {
       operation: 'decrypt',
       mode,
+      modeLabel: formatModeLabel(mode, feedbackBits),
+      feedbackBits,
+      usesPadding: !stream,
       plaintextBytes: unpadded,
       paddedPlaintextBytes,
       ciphertextBytes,
+      keystreamBytes,
       ivBytes,
       patternAnalysis,
       metrics: {
@@ -783,9 +783,13 @@
         cycles: rounds,
         feistelRounds: rounds * 2,
         mode,
+        modeLabel: formatModeLabel(mode, feedbackBits),
+        feedbackBits,
+        usesPadding: !stream,
         inputBytes: ciphertextBytes.length,
         outputBytes: unpadded.length,
         totalBlocks,
+        lastBlockBytes,
         paddingBytes: padLen,
         keyInfo,
         ivHex: ivBytes ? bytesToHex(ivBytes) : null,
@@ -793,12 +797,6 @@
     };
   }
 
-  /**
-   * Helper enkripsi teks UTF-8 ke format Hex atau Base64.
-   * @param {string} text
-   * @param {object} options
-   * @param {'hex'|'base64'} [options.outputFormat='hex']
-   */
   function encryptText(text, options = {}) {
     const plaintextBytes = utf8ToBytes(text);
     const result = encryptBytes(plaintextBytes, options);
@@ -817,12 +815,6 @@
     };
   }
 
-  /**
-   * Helper dekripsi teks dari format Hex atau Base64 kembali ke UTF-8.
-   * @param {string} ciphertextStr
-   * @param {object} options
-   * @param {'hex'|'base64'} [options.inputFormat='hex']
-   */
   function decryptText(ciphertextStr, options = {}) {
     const inputFormat = String(options.inputFormat || 'hex').toLowerCase();
     const trimmed = String(ciphertextStr || '').trim();
@@ -850,6 +842,8 @@
     KEY_SIZE,
     DEFAULT_ROUNDS,
     DELTA,
+    SUPPORTED_MODES,
+    DEFAULT_FEEDBACK_BITS,
     utf8ToBytes,
     bytesToUtf8,
     bytesToHex,

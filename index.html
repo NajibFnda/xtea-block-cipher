@@ -11,7 +11,7 @@
   />
   <meta
     name="description"
-    content="XTEA Block Cipher Studio: aplikasi web interaktif implementasi algoritma kriptografi XTEA-64/128 (ECB, CBC, PKCS#7, dan Block Inspector) dalam Vanilla JavaScript."
+    content="XTEA Block Cipher Studio: aplikasi web interaktif implementasi algoritma kriptografi XTEA-64/128 (ECB, CBC, CFB, OFB, PKCS#7, dan Block Inspector) dalam Vanilla JavaScript."
   />
   <script>
     (function () {
@@ -105,9 +105,9 @@
       </div>
 
       <div class="telemetry-cell">
-        <span class="telemetry-label">Padding PKCS#7</span>
+        <span class="telemetry-label" id="metric-padding-label">Padding</span>
         <strong class="telemetry-value mono" id="metric-padding">0 Byte</strong>
-        <span class="telemetry-sub" id="metric-padding-sub">Kelipatan 8 byte (64-bit)</span>
+        <span class="telemetry-sub" id="metric-padding-sub">PKCS#7, kelipatan 8 byte (64-bit)</span>
       </div>
     </section>
 
@@ -190,6 +190,27 @@
                 <span class="mode-option-title">CBC</span>
                 <span class="mode-option-sub">Cipher Block Chaining</span>
               </button>
+              <button type="button" class="mode-option" data-mode="CFB" aria-checked="false" role="radio" tabindex="-1">
+                <span class="mode-option-title">CFB</span>
+                <span class="mode-option-sub">Cipher Feedback</span>
+              </button>
+              <button type="button" class="mode-option" data-mode="OFB" aria-checked="false" role="radio" tabindex="-1">
+                <span class="mode-option-title">OFB</span>
+                <span class="mode-option-sub">Output Feedback</span>
+              </button>
+            </div>
+
+            <div class="feedback-panel hidden" id="feedback-panel">
+              <div class="label-row">
+                <span class="field-label" id="feedback-bits-label">Unit Feedback (n)</span>
+                <div class="segmented-control" role="group" aria-labelledby="feedback-bits-label">
+                  <button type="button" class="seg-btn active" data-feedback-bits="8" aria-pressed="true">8-bit</button>
+                  <button type="button" class="seg-btn" data-feedback-bits="64" aria-pressed="false">64-bit</button>
+                </div>
+              </div>
+              <p class="field-hint" id="feedback-hint">
+                Segmen 8-bit memproses 1 byte per geseran antrian 64-bit tanpa padding (sesuai contoh CFB/OFB 8-bit).
+              </p>
             </div>
 
             <div class="iv-panel" id="iv-panel">
@@ -212,7 +233,7 @@
                 <button type="button" id="btn-gen-iv" class="btn btn-outline">Acak IV</button>
               </div>
               <p class="field-hint" id="iv-hint">
-                Aktif pada mode CBC: blok plaintext pertama di-XOR dengan IV, lalu blok berikutnya dengan ciphertext sebelumnya.
+                Tidak digunakan pada mode ECB. Aktif pada mode CBC, CFB, dan OFB sebagai blok awal 64-bit (C0).
               </p>
             </div>
           </div>
@@ -388,7 +409,7 @@
           <span class="section-index mono" aria-hidden="true">03</span>
           <div class="panel-heading-group">
             <h2 id="inspector-heading">Block Inspector (Blok 64-bit / 8 Byte)</h2>
-            <p class="panel-desc">Pemecahan blok plaintext dalam dua bagian 32-bit (v0 dan v1), byte padding PKCS#7, dan hasil ciphertext.</p>
+            <p class="panel-desc">Pemecahan data per 8 byte (v0 dan v1), penandaan padding PKCS#7, dan hasil ciphertext untuk seluruh mode.</p>
           </div>
         </div>
 
@@ -417,7 +438,7 @@
 
       <div id="inspector-error" class="inspector-state is-error hidden" role="alert">
         <p class="state-title" id="inspector-error-title">Inspeksi blok tidak tersedia karena proses gagal</p>
-        <p class="state-sub" id="inspector-error-detail">Periksa kembali kunci 128-bit, mode operasi, IV (untuk CBC), dan format ciphertext lalu ulangi proses.</p>
+        <p class="state-sub" id="inspector-error-detail">Periksa kembali kunci 128-bit, mode operasi, IV (untuk CBC, CFB, OFB), dan format ciphertext lalu ulangi proses.</p>
       </div>
 
       <div id="inspector-empty" class="inspector-state">
@@ -431,7 +452,7 @@
           </svg>
         </div>
         <p class="state-title">Belum ada blok data untuk diinspeksi</p>
-        <p class="state-sub">Jalankan Enkripsi atau Dekripsi pada panel Workspace di atas, atau muat contoh 3 blok berulang untuk melihat perbedaan pola ECB dan CBC.</p>
+        <p class="state-sub">Jalankan Enkripsi atau Dekripsi pada panel Workspace di atas, atau muat contoh 3 blok berulang untuk membandingkan pola ECB terhadap CBC, CFB, dan OFB.</p>
         <div class="state-actions">
           <button type="button" id="btn-empty-demo" class="btn btn-accent">Muat Contoh Pola ECB</button>
           <button type="button" id="btn-focus-input" class="btn btn-outline">Ketik Plaintext Sendiri</button>
@@ -472,7 +493,7 @@
         <span>Mata Kuliah Kriptografi</span>
       </div>
       <div class="footer-tech mono">
-        XTEA-64/128 | ECB &amp; CBC | PKCS#7 | Pure Vanilla JS
+        XTEA-64/128 | ECB, CBC, CFB, OFB | PKCS#7 | Pure Vanilla JS
       </div>
     </div>
   </footer>

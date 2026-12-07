@@ -455,7 +455,7 @@ input[type="reset"] {
   border: 1px solid var(--brand-primary);
 }
 
-.mode-tag.is-cbc {
+.mode-tag.is-chained {
   background: var(--brand-teal-bg);
   color: var(--brand-teal-text);
   border-color: var(--brand-teal);
@@ -873,6 +873,18 @@ input[type="reset"] {
   font-size: 0.75rem;
   color: var(--ink-secondary);
   margin-top: 2px;
+}
+
+/* Feedback segment panel (shown for CFB and OFB) */
+
+.feedback-panel {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* IV Panel */
@@ -1479,6 +1491,13 @@ input[type="reset"] {
   font-weight: 700;
 }
 
+.pattern-compare-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .pattern-banner-desc {
   margin: 0;
   font-size: 0.875rem;
@@ -1710,6 +1729,7 @@ input[type="reset"] {
 
 .row-dup-badge,
 .row-pad-badge,
+.row-stream-badge,
 .row-normal-badge {
   display: inline-flex;
   align-items: center;
@@ -1734,6 +1754,12 @@ input[type="reset"] {
   background: var(--brand-teal-bg);
   border-color: var(--brand-teal);
   color: var(--brand-teal-text);
+}
+
+.row-stream-badge {
+  background: var(--brand-primary-soft);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
 }
 
 .row-normal-badge {
