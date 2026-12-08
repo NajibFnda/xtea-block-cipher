@@ -744,9 +744,11 @@
         `Enkripsi ${result.modeLabel} berhasil (${elapsed} ms)`,
         formatEncryptSummary(result.metrics, state.cipherFormat.toUpperCase())
       );
+      return true;
     } catch (err) {
       showAlert(dom.textAlert, 'error', 'Enkripsi gagal', err.message);
       setInspectorViewState('error', 'Enkripsi teks gagal', err.message);
+      return false;
     }
   }
 
@@ -822,8 +824,9 @@
       updateTextInputCounter();
     }
 
-    handleEncryptText();
-    showToast(`Mode diubah ke ${getActiveModeLabel()} dengan IV 64-bit. Semua blok ciphertext kini berbeda.`);
+    if (handleEncryptText()) {
+      showToast(`Mode diubah ke ${getActiveModeLabel()} dengan IV 64-bit. Semua blok ciphertext kini berbeda.`);
+    }
   }
 
   function handleSwapOutputToInput() {
@@ -869,14 +872,14 @@
 
   /* File encryption and decryption with explicit loading state */
 
-  function setFileProcessingState(isLoading, message = '') {
+  function setFileProcessingState(isLoading, message = '', showInspectorLoading = false) {
     state.isProcessingFile = isLoading;
     dom.fileLoading.classList.toggle('hidden', !isLoading);
     if (message) dom.fileLoadingText.textContent = message;
     dom.btnEncryptFile.disabled = isLoading || !state.selectedFile;
     dom.btnDecryptFile.disabled = isLoading || !state.selectedFile;
     dom.btnRemoveFile.disabled = isLoading;
-    if (isLoading) {
+    if (isLoading && showInspectorLoading) {
       setInspectorViewState('loading');
     }
   }
@@ -908,16 +911,14 @@
 
   async function handleFilePicked(file) {
     if (!file) return;
-    setFileProcessingState(true, `Membaca byte dari "${file.name}"...`);
+    setFileProcessingState(true, `Membaca byte dari "${file.name}"...`, false);
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
       setSelectedFileData(file.name, file.type, bytes);
-      setInspectorViewState(state.inspector.result ? 'table' : 'empty');
       showToast(`File "${file.name}" dimuat (${formatFileSize(bytes.length)}).`);
     } catch (err) {
       showAlert(dom.fileAlert, 'error', 'Gagal membaca file', err.message);
-      setInspectorViewState('error', 'Gagal membaca file', err.message);
     } finally {
       setFileProcessingState(false);
     }
@@ -942,7 +943,7 @@
     if (!state.selectedFile || state.isProcessingFile) return;
 
     const targetFile = state.selectedFile;
-    setFileProcessingState(true, `Mengenkripsi "${targetFile.name}" (${getActiveModeLabel()})...`);
+    setFileProcessingState(true, `Mengenkripsi "${targetFile.name}" (${getActiveModeLabel()})...`, true);
 
     runWithPaintFrame(() => {
       try {
@@ -997,7 +998,7 @@
     if (!state.selectedFile || state.isProcessingFile) return;
 
     const targetFile = state.selectedFile;
-    setFileProcessingState(true, `Mendekripsi "${targetFile.name}" (${getActiveModeLabel()})...`);
+    setFileProcessingState(true, `Mendekripsi "${targetFile.name}" (${getActiveModeLabel()})...`, true);
 
     runWithPaintFrame(() => {
       try {
